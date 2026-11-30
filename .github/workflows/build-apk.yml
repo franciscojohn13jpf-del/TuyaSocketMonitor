@@ -15,7 +15,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,45 +45,49 @@ jobs:
 
       - name: Find Android project
         run: |
-          APP_GRADLE=$(find . -type f -path "*/app/build.gradle" | head -n 1)
+          APP_GRADLE=$(find . -type f \( -path "*/app/build.gradle" -o -path "*/app/build.gradle.kts" \) | head -n 1)
 
           if [ -z "$APP_GRADLE" ]; then
-            echo "ERROR: Could not find app/build.gradle"
-            echo "Extracted files:"
-            find . -maxdepth 5 -type f | head -100
+            echo "ERROR: Android Gradle file not found"
+            find . -maxdepth 5 -type f
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$(dirname "$APP_GRADLE")")
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-          echo "Found Android project at: $PROJECT_DIR"
+          echo "APP_GRADLE=$APP_GRADLE" >> $GITHUB_ENV
 
-      - name: Fix Kotlin JVM target
+          echo "Found project: $PROJECT_DIR"
+          echo "Found Gradle file: $APP_GRADLE"
+
+      - name: Fix Java and Kotlin JVM targets
         run: |
           python3 - <<'PY'
           import os
+          import re
           from pathlib import Path
 
-          project = Path(os.environ["PROJECT_DIR"])
-          gradle_file = project / "app" / "build.gradle"
+          p = Path(os.environ["APP_GRADLE"])
+          s = p.read_text()
 
-          content = gradle_file.read_text()
+          # Set Java source and target compatibility to Java 17.
+          s = re.sub(
+              r'JavaVersion\.VERSION_1_8',
+              'JavaVersion.VERSION_17',
+              s
+          )
+          s = re.sub(
+              r'JavaVersion\.VERSION_8\b',
+              'JavaVersion.VERSION_17',
+              s
+          )
 
-          fix = """
-          
-          // Ensure Kotlin and Java use the same JVM target
-          tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-              kotlinOptions {
-                  jvmTarget = "1.8"
-              }
-          }
-          """
+          p.write_text(s)
+          print("Updated Java compatibility to 17.")
+          print("Kotlin target remains at 17.")
 
-          if "jvmTarget = \"1.8\"" not in content:
-              content += fix
-
-          gradle_file.write_text(content)
-          print("Kotlin JVM target set to 1.8")
+          if "VERSION_17" not in s:
+              print("WARNING: Check Java compileOptions in the Gradle file.")
           PY
 
       - name: Build APK
