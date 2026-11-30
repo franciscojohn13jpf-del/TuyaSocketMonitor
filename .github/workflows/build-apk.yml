@@ -25,29 +25,10 @@ jobs:
         shell: bash
         run: |
           set -e
-          ZIP_FILE=$(find . -maxdepth 2 -iname "*.zip" | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "No source ZIP found"
-            exit 1
-          fi
-
           mkdir -p extracted
-          unzip -o "$ZIP_FILE" -d extracted
-
-          PROJECT_DIR=$(find extracted -type f -name settings.gradle.kts -printf '%h\n' | head -n 1)
-
-          if [ -z "$PROJECT_DIR" ]; then
-            PROJECT_DIR=$(find extracted -type f -name settings.gradle -printf '%h\n' | head -n 1)
-          fi
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Could not find Android Gradle project"
-            exit 1
-          fi
-
+          unzip -o "TuyaSocketMonitor_android_source(1).zip" -d extracted
+          PROJECT_DIR="extracted/TuyaSocketMonitor"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project found at $PROJECT_DIR"
 
       - name: Fix Kotlin source
         shell: bash
@@ -61,20 +42,28 @@ jobs:
             exit 1
           fi
 
-          echo "Fixing $FILE"
-          sed -i 's/\.VERTICAL/\.VERTICAL/g' "$FILE"
-          sed -i 's/^[[:space:]]*VERTICAL$/LinearLayout.VERTICAL/' "$FILE"
+          echo "Before correction:"
+          nl -ba "$FILE" | sed -n '45,53p'
 
-          echo "Source file:"
-          nl -ba "$FILE" | sed -n '40,58p'
+          perl -i -pe 's/(?<![\w.])VERTICAL\b/android.widget.LinearLayout.VERTICAL/g' "$FILE"
 
-      - name: Configure JVM 17
+          echo "After correction:"
+          nl -ba "$FILE" | sed -n '45,53p'
+
+      - name: Configure Java and Kotlin JVM 17
         shell: bash
         run: |
-          FILE="$PROJECT_DIR/app/build.gradle.kts"
+          set -e
+          GRADLE_FILE="$PROJECT_DIR/app/build.gradle.kts"
 
-          cat >> "$FILE" <<'EOF'
+          if [ ! -f "$GRADLE_FILE" ]; then
+            echo "Cannot find $GRADLE_FILE"
+            exit 1
+          fi
 
+          cat >> "$GRADLE_FILE" <<'EOF'
+
+          // Ensure Java and Kotlin both use JVM 17
           android {
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -82,24 +71,24 @@ jobs:
               }
           }
 
-          tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
-              sourceCompatibility = "17"
-              targetCompatibility = "17"
-          }
-
           tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-              kotlinOptions {
-                  jvmTarget = "17"
+              compilerOptions {
+                  jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
               }
           }
           EOF
 
       - name: Build debug APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug --stacktrace
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: TuyaSocketMonitor-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: extracted/TuyaSocketMonitor/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
