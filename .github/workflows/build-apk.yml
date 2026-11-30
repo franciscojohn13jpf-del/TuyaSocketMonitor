@@ -35,17 +35,15 @@ jobs:
       - name: Extract source ZIP
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
-
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: Source ZIP not found"
             exit 1
           fi
-
           unzip -o "$ZIP_FILE"
 
       - name: Find Android project
         run: |
-          APP_GRADLE=$(find . -type f \( -path "*/app/build.gradle" -o -path "*/app/build.gradle.kts" \) | head -n 1)
+          APP_GRADLE=$(find . -type f \( -path "*/app/build.gradle.kts" -o -path "*/app/build.gradle" \) | head -n 1)
 
           if [ -z "$APP_GRADLE" ]; then
             echo "ERROR: Android Gradle file not found"
@@ -53,25 +51,24 @@ jobs:
           fi
 
           PROJECT_DIR=$(dirname "$(dirname "$APP_GRADLE")")
-
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
           echo "APP_GRADLE=$APP_GRADLE" >> $GITHUB_ENV
 
           echo "Project: $PROJECT_DIR"
           echo "Gradle file: $APP_GRADLE"
 
-      - name: Force Java and Kotlin target 17
+      - name: Force Java and Kotlin JVM 17
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
+          cat >> "$APP_GRADLE" <<'EOF'
 
-          p = Path(os.environ["APP_GRADLE"])
-          s = p.read_text()
+          // Align Android Java compilation with Kotlin JVM 17
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
 
-          fix = """
-
-          // Force matching Java and Kotlin JVM targets
           tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
               sourceCompatibility = "17"
               targetCompatibility = "17"
@@ -82,14 +79,13 @@ jobs:
                   jvmTarget = "17"
               }
           }
-          """
+          EOF
 
-          if "Force matching Java and Kotlin JVM targets" not in s:
-              s += fix
+          echo "Java and Kotlin targets configured to 17"
 
-          p.write_text(s)
-          print("Configured Java and Kotlin compilation to JVM 17")
-          PY
+      - name: Verify compiler configuration
+        run: |
+          grep -n -E "VERSION_17|jvmTarget|targetCompatibility" "$APP_GRADLE"
 
       - name: Build APK
         run: gradle -p "$PROJECT_DIR" assembleDebug --stacktrace
