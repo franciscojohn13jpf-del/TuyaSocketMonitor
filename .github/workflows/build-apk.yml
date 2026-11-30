@@ -49,45 +49,46 @@ jobs:
 
           if [ -z "$APP_GRADLE" ]; then
             echo "ERROR: Android Gradle file not found"
-            find . -maxdepth 5 -type f
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$(dirname "$APP_GRADLE")")
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
           echo "APP_GRADLE=$APP_GRADLE" >> $GITHUB_ENV
 
-          echo "Found project: $PROJECT_DIR"
-          echo "Found Gradle file: $APP_GRADLE"
+          echo "Project: $PROJECT_DIR"
+          echo "Gradle file: $APP_GRADLE"
 
-      - name: Fix Java and Kotlin JVM targets
+      - name: Force Java and Kotlin target 17
         run: |
           python3 - <<'PY'
           import os
-          import re
           from pathlib import Path
 
           p = Path(os.environ["APP_GRADLE"])
           s = p.read_text()
 
-          # Set Java source and target compatibility to Java 17.
-          s = re.sub(
-              r'JavaVersion\.VERSION_1_8',
-              'JavaVersion.VERSION_17',
-              s
-          )
-          s = re.sub(
-              r'JavaVersion\.VERSION_8\b',
-              'JavaVersion.VERSION_17',
-              s
-          )
+          fix = """
+
+          // Force matching Java and Kotlin JVM targets
+          tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
+              sourceCompatibility = "17"
+              targetCompatibility = "17"
+          }
+
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          """
+
+          if "Force matching Java and Kotlin JVM targets" not in s:
+              s += fix
 
           p.write_text(s)
-          print("Updated Java compatibility to 17.")
-          print("Kotlin target remains at 17.")
-
-          if "VERSION_17" not in s:
-              print("WARNING: Check Java compileOptions in the Gradle file.")
+          print("Configured Java and Kotlin compilation to JVM 17")
           PY
 
       - name: Build APK
