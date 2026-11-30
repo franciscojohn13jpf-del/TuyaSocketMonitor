@@ -27,8 +27,21 @@ jobs:
           set -e
           mkdir -p extracted
           unzip -o "TuyaSocketMonitor_android_source(1).zip" -d extracted
-          PROJECT_DIR="extracted/TuyaSocketMonitor"
+
+          PROJECT_DIR=$(find extracted -type f -name settings.gradle.kts -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            PROJECT_DIR=$(find extracted -type f -name settings.gradle -printf '%h\n' | head -n 1)
+          fi
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Could not find Android Gradle project."
+            find extracted -maxdepth 4 -type f
+            exit 1
+          fi
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found at: $PROJECT_DIR"
 
       - name: Fix Kotlin source
         shell: bash
@@ -38,17 +51,10 @@ jobs:
 
           if [ -z "$FILE" ]; then
             echo "MainActivity.kt not found"
-            find "$PROJECT_DIR" -type f
             exit 1
           fi
 
-          echo "Before correction:"
-          nl -ba "$FILE" | sed -n '45,53p'
-
           perl -i -pe 's/(?<![\w.])VERTICAL\b/android.widget.LinearLayout.VERTICAL/g' "$FILE"
-
-          echo "After correction:"
-          nl -ba "$FILE" | sed -n '45,53p'
 
       - name: Configure Java and Kotlin JVM 17
         shell: bash
@@ -63,7 +69,6 @@ jobs:
 
           cat >> "$GRADLE_FILE" <<'EOF'
 
-          // Ensure Java and Kotlin both use JVM 17
           android {
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -78,17 +83,37 @@ jobs:
           }
           EOF
 
+      - name: Generate Gradle Wrapper if missing
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          if [ ! -f gradlew ]; then
+            echo "Gradle wrapper missing. Generating it."
+            GRADLE_VERSION=$(grep -h -m 1 'gradle-[0-9][0-9.]*-bin.zip' gradle/wrapper/gradle-wrapper.properties 2>/dev/null | sed -E 's/.*gradle-([0-9.]+)-bin.zip.*/\1/' || true)
+
+            if [ -z "$GRADLE_VERSION" ]; then
+              GRADLE_VERSION="8.13"
+            fi
+
+            curl -L "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp
+            /tmp/gradle-${GRADLE_VERSION}/bin/gradle wrapper --gradle-version "$GRADLE_VERSION"
+          fi
+
+          chmod +x gradlew
+
       - name: Build debug APK
         shell: bash
         run: |
           set -e
           cd "$PROJECT_DIR"
-          chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: TuyaSocketMonitor-APK
-          path: extracted/TuyaSocketMonitor/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
