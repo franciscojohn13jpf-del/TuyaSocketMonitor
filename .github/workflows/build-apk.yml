@@ -35,68 +35,64 @@ jobs:
       - name: Extract source ZIP
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: Source ZIP not found"
             exit 1
           fi
+
           unzip -o "$ZIP_FILE"
 
-      - name: Fix Java and Kotlin compatibility
-        working-directory: TuyaSocketMonitor
+      - name: Find Android project
+        run: |
+          APP_GRADLE=$(find . -type f -path "*/app/build.gradle" | head -n 1)
+
+          if [ -z "$APP_GRADLE" ]; then
+            echo "ERROR: Could not find app/build.gradle"
+            echo "Extracted files:"
+            find . -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$(dirname "$APP_GRADLE")")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "Found Android project at: $PROJECT_DIR"
+
+      - name: Fix Kotlin JVM target
         run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
-          import re
 
-          p = Path("app/build.gradle")
-          if not p.exists():
-              raise SystemExit("ERROR: app/build.gradle not found")
+          project = Path(os.environ["PROJECT_DIR"])
+          gradle_file = project / "app" / "build.gradle"
 
-          s = p.read_text()
+          content = gradle_file.read_text()
 
-          # Set Java compatibility to 1.8
-          s = re.sub(
-              r'JavaVersion\.VERSION_17',
-              'JavaVersion.VERSION_1_8',
-              s
-          )
-
-          s = re.sub(
-              r'JavaVersion\.VERSION_1_8',
-              'JavaVersion.VERSION_1_8',
-              s
-          )
-
-          # Set Kotlin target to 1.8
-          s = re.sub(
-              r'jvmTarget\s*=\s*["\'](?:17|1\.8|8)["\']',
-              'jvmTarget = "1.8"',
-              s
-          )
-
-          # Ensure Kotlin target is explicitly configured
-          if 'kotlinOptions' not in s:
-              s += '''
-
+          fix = """
+          
+          // Ensure Kotlin and Java use the same JVM target
           tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
               kotlinOptions {
                   jvmTarget = "1.8"
               }
           }
-          '''
+          """
 
-          p.write_text(s)
-          print("Java and Kotlin targets set to 1.8")
+          if "jvmTarget = \"1.8\"" not in content:
+              content += fix
+
+          gradle_file.write_text(content)
+          print("Kotlin JVM target set to 1.8")
           PY
 
       - name: Build APK
-        working-directory: TuyaSocketMonitor
-        run: gradle assembleDebug --stacktrace
+        run: gradle -p "$PROJECT_DIR" assembleDebug --stacktrace
 
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: TuyaSocketMonitor-APK
-          path: TuyaSocketMonitor/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
