@@ -21,39 +21,39 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: ''
-
-      - name: Install Android SDK packages
+      - name: Locate Android SDK
         run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+          echo "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platform-tools" >> $GITHUB_PATH
+
+      - name: Install Android packages
+        run: |
+          yes | sdkmanager --licenses || true
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Find and extract Android source ZIP
+      - name: Extract source ZIP
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+          ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" -type f | head -n 1)
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No source ZIP file found in repository root."
+            echo "Source ZIP not found"
             exit 1
           fi
-          echo "Extracting $ZIP_FILE"
           unzip -o "$ZIP_FILE"
 
-      - name: Check Android project
+      - name: Check project
         run: |
-          if [ ! -f "TuyaSocketMonitor/app/build.gradle" ] && [ ! -f "TuyaSocketMonitor/app/build.gradle.kts" ]; then
-            echo "ERROR: Android project not found inside extracted ZIP."
-            find . -maxdepth 3 -type f | head -100
+          test -d TuyaSocketMonitor/app || {
+            echo "Android project folder not found"
+            find . -maxdepth 3 -type f
             exit 1
-          fi
+          }
 
       - name: Build APK
         working-directory: TuyaSocketMonitor
         run: gradle assembleDebug --stacktrace
 
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: TuyaSocketMonitor-APK
