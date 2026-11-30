@@ -1,7 +1,11 @@
+
 name: Build Tuya Socket Monitor APK
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -19,21 +23,39 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+        with:
+          packages: ''
 
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Extract source ZIP
+      - name: Install Android SDK packages
         run: |
-          unzip -o *.zip
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Find and extract Android source ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No source ZIP file found in repository root."
+            exit 1
+          fi
+          echo "Extracting $ZIP_FILE"
+          unzip -o "$ZIP_FILE"
+
+      - name: Check Android project
+        run: |
+          if [ ! -f "TuyaSocketMonitor/app/build.gradle" ] && [ ! -f "TuyaSocketMonitor/app/build.gradle.kts" ]; then
+            echo "ERROR: Android project not found inside extracted ZIP."
+            find . -maxdepth 3 -type f | head -100
+            exit 1
+          fi
 
       - name: Build APK
         working-directory: TuyaSocketMonitor
-        run: gradle assembleDebug
+        run: gradle assembleDebug --stacktrace
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: TuyaSocketMonitor-APK
           path: TuyaSocketMonitor/app/build/outputs/apk/debug/app-debug.apk
-          
+          if-no-files-found: error
